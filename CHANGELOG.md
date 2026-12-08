@@ -5,6 +5,22 @@ All notable changes to `opencode-model-price-intel` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-08
+
+### Changed
+
+- `@opencode/plugin` pin bumped to `2.4.5` (identical `Plugin` entry types;
+  the diff from `2.2.5` is additive experimental automation/push domains).
+  Matches the installed OpenCode host (2.4.5) and the `opencode-zdr-models`
+  bump.
+
+### Added
+
+- A tag-triggered `publish` workflow using npm trusted publishing (OIDC):
+  pushing `vX.Y.Z` runs the release gate and publishes directly; no npm
+  token exists in the repository. Provenance attestations are generated
+  automatically.
+
 ## [1.2.0] - 2026-11-14
 
 ### Changed
