@@ -3,8 +3,11 @@
 **Status: published.** `1.0.0` was published to npm on 2026-11-07. The package
 and repository were renamed from `opencode-model-pricing` to
 `opencode-model-price-intel` on the same day to avoid the existing npm package
-of the old name. CI in this repository never publishes; there is no publish
-workflow and no npm token configured.
+of the old name. Publishing now happens through the `publish` workflow using
+npm trusted publishing (OIDC): pushing a `vX.Y.Z` tag runs the full release
+gate and publishes directly. No npm token is stored in this repository or on
+npm; pushing a release tag is the explicit publish approval by the repository
+owner.
 
 ## Release status (2026-11-07)
 
@@ -67,21 +70,29 @@ workflow and no npm token configured.
       released (it stays `Unreleased` until then).
 - [ ] README claims match code and live behavior.
 - [ ] No secrets, `node_modules/`, `*.tgz`, or coverage output are tracked.
-- [ ] Explicit publish approval has been recorded by the repository owner.
+- [ ] Release approval: pushing the `vX.Y.Z` tag (which triggers the publish
+      workflow) is the recorded approval by the repository owner.
+- [ ] The npm package's trusted publisher lists this repository and the
+      `publish.yml` workflow (npmjs.com → package settings → Trusted
+      publishing).
 
-### Tag and publish (manual, after approval)
+### Tag and publish (tag push triggers the publish workflow)
 
 1. Update `CHANGELOG.md`: replace `Unreleased` with the release date.
 2. Commit the release notes.
 3. Create the annotated tag:
    `git tag -a vX.Y.Z -m "vX.Y.Z"`
-4. Run the full gate once more on the tagged commit.
-5. Publish only with explicit approval:
-   `npm publish --access public`
-   `prepublishOnly` runs `npm run typecheck && npm test`, so a failing gate
-   blocks the publish.
-6. Push the tag and create the GitHub release from `CHANGELOG.md`.
-7. Never publish from CI or from an unapproved local shell.
+4. Push the tag: `git push origin vX.Y.Z`.
+5. The `publish` workflow (`.github/workflows/publish.yml`) verifies the tag
+   matches `package.json`, runs the full gate (`npm ci`, typecheck, tests,
+   `npm pack --dry-run`), and publishes with npm trusted publishing (OIDC).
+   Publishing requires the package's npm trusted publisher to list this
+   repository and workflow (`publish.yml`); a mismatch fails the publish.
+   Provenance attestations are generated automatically.
+6. Create the GitHub release from `CHANGELOG.md`.
+7. Never publish with a local shell or a traditional npm token; if OIDC
+   publishing fails, fix the trusted-publisher configuration instead of
+   falling back to a token.
 
 ## Dependency audit (2026-11-02)
 
