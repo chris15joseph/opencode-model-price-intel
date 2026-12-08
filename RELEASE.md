@@ -33,11 +33,11 @@ owner.
 
 ## Supported runtime
 
-- OpenCode 2.2.5 (`@opencode/plugin` pinned to exactly `2.2.5`).
+- OpenCode 2.4.5 (`@opencode/plugin` pinned to exactly `2.4.5`).
 - Node.js `>=20` for development, tests, and CI. CI runs Node 20, 22, 24, and
   26.
 - The package entry is raw TypeScript (`exports["."] = "./src/index.ts"`). The
-  OpenCode 2.2.x plugin host transpiles it. Plain Node cannot import the
+  OpenCode 2.4.x plugin host transpiles it. Plain Node cannot import the
   installed package from `node_modules` (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`);
   Bun and the OpenCode host can. The CI smoke job imports a copy of the
   installed payload outside `node_modules` to validate the module graph.
@@ -104,7 +104,7 @@ Command: `npm audit --omit=dev` (also `npm audit` for the full tree).
 ```
 
 The install tree is 273 packages (about 201 MB on disk) because
-`@opencode/plugin@2.2.5` pulls `@opencode/client`, `@opencode/schema`,
+`@opencode/plugin@2.2.5` pulled `@opencode/client`, `@opencode/schema`,
 `@opencode/util`, `effect`, and, through `@opencode/util`, the npm
 publishing/sigstore stack (`pacote`, `sigstore`, `tuf-js`, `@tufjs/models`,
 `make-fetch-happen`, `cacache`, `glob`, `minimatch`, `npm-packlist`, and
@@ -142,7 +142,7 @@ Rationale:
 
 Use this for every change to either plugin:
 
-- [ ] `package.json`: exact `@opencode/plugin` pin (`2.2.5`),
+- [ ] `package.json`: exact `@opencode/plugin` pin (`2.4.5`),
       `engines.node >= 20`, `repository`, `author`, `homepage`, `bugs`,
       `publishConfig.access = public`, and a `files` allowlist.
 - [ ] `package-lock.json` committed; CI uses `npm ci`; no `node_modules/`,
