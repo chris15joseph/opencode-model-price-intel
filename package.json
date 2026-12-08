@@ -19,7 +19,7 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@opencode/plugin": "2.2.5"
+    "@opencode/plugin": "2.4.5"
   },
   "peerDependencies": {
     "@opentui/core": ">=0.6.6",

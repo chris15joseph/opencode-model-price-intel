@@ -21,7 +21,7 @@ so the first `/models` render is instant and the network never blocks it.
 
 ## Install
 
-Requires OpenCode 2.2.x (the plugin pins `@opencode/plugin` to `2.2.5`) and
+Requires OpenCode 2.4.x (the plugin pins `@opencode/plugin` to `2.4.5`) and
 Node.js 20 or newer.
 
 ```sh
@@ -149,7 +149,7 @@ npm pack --dry-run
 ```
 
 The package exports raw TypeScript (`src/index.ts`, `src/rpc.ts`, and
-`src/tui.tsx`); OpenCode 2.2.x transpiles it at load. Plain Node cannot import
+`src/tui.tsx`); OpenCode 2.4.x transpiles it at load. Plain Node cannot import
 the installed package from `node_modules`. The TUI part uses the host's
 `@opentui` packages, declared as peer dependencies.
 
