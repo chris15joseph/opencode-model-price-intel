@@ -5,6 +5,34 @@ All notable changes to `opencode-model-price-intel` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `showCostPerIndex` (default `false`) shows Artificial Analysis' weighted
+  average USD cost per Intelligence Index task on `/models` names and as a
+  `COST/TASK $` column in `/model-pricing`.
+- `showTokenCost` (default `true`) hides the input/output/cache price segment
+  from `/models` names and the corresponding columns from `/model-pricing`, for
+  an AA-only view.
+- `showIntelligenceIndex` (default `true`) independently hides the AA score from
+  `/models` names and the overview table, so each AA value can be shown or
+  hidden separately.
+
+### Fixed
+
+- The AA score cache key was bumped so a cache written before the
+  cost-per-index field existed is discarded on upgrade. Previously a fresh
+  `refreshHours` cache kept serving cost-less entries, which made every
+  `COST/TASK $` value show `n/a` until the cache expired.
+
+### Changed
+
+- The cost column is labelled `COST/TASK $`, and the dialog title is the more
+  general `Model overview`.
+- The dialog description now adapts to the enabled columns instead of always
+  saying "Prices per 1M tokens" and "Scores".
+
 ## [1.2.1] - 2026-12-08
 
 ### Changed

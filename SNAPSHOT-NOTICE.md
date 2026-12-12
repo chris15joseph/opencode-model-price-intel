@@ -35,6 +35,9 @@ plugin README, `NOTICE`, and this file carry the same attribution.
   time. Snapshot-derived entries carry a `[snapshot]` note.
 - Coverage (live vs snapshot numeric scores) is returned as
   `AAFetched.coverage` and logged by `fetchAAScores`.
+- The snapshot carries Intelligence Index scores only, not AA's cost per
+  Intelligence Index task. The optional `COST/IDX $` column therefore shows
+  `n/a` until live data supplies that value.
 
 ## Regeneration
 
