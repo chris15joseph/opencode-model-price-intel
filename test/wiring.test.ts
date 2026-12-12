@@ -45,6 +45,7 @@ interface ApiRecord {
   slug: string
   name: string
   score: number | null
+  costPerTask?: number | null
 }
 
 interface TimerCapture {
@@ -102,6 +103,10 @@ function apiFetch(
         slug: record.slug,
         name: record.name,
         artificial_analysis_intelligence_index: record.score,
+        artificial_analysis_intelligence_index_cost:
+          record.costPerTask == null
+            ? null
+            : { cost_per_task: { total_cost: record.costPerTask } },
       })),
     })
   }) as typeof fetch
@@ -359,12 +364,13 @@ test("the pricing RPC returns an aligned pricing table", async () => {
     const result = await harness.invokeTableResult()
     const text = result.text
 
-    assert.equal(result.title, "Model pricing & Artificial Analysis Intelligence Index")
+    assert.equal(result.title, "Model overview")
     assert.match(result.meta, new RegExp(`Artificial Analysis Intelligence Index v${snapshot.version}`))
     assert.match(result.meta, new RegExp(`Source: ${snapshot.source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
     assert.match(result.meta, /fetched \d{4}-\d{2}-\d{2}/)
     assert.match(result.footnote, /Attribution: https:\/\/artificialanalysis\.ai\//)
     assert.match(result.footnote, /bundled snapshot/)
+    assert.deepEqual(result.columns, { tokenCost: true, intelligenceIndex: true, costPerIndex: false })
 
     // A real table: aligned header, rule, and one row per tier.
     assert.match(text, /^MODEL\s+PROVIDER\s+TIER\s+IN \$\s+OUT \$\s+CACHE R\/W \$\s+AA$/m)
@@ -397,6 +403,7 @@ test("the pricing RPC returns an aligned pricing table", async () => {
       output: "15",
       cache: "0.25/0",
       aa: gptAa,
+      costPerIndex: "n/a",
     })
     const continuation = result.rows.filter((row) => row.tier === ">544K")
     assert.equal(continuation.length, 1)
@@ -404,6 +411,114 @@ test("the pricing RPC returns an aligned pricing table", async () => {
     assert.equal(continuation[0].provider, "")
     assert.equal(continuation[0].aa, "")
   })
+})
+
+test("cost per index and intelligence display can be toggled independently", async () => {
+  const records = (): ApiRecord[] => [
+    { slug: "kit-a", name: "Kit A", score: 50, costPerTask: 0.25 },
+  ]
+  const models = (): FakeModel[] => [
+    {
+      id: "kit-a",
+      modelID: "kit-a",
+      providerID: "test",
+      name: "Kit A",
+      cost: [{ input: 1, output: 2, cache: { read: 0.1, write: 0 } }],
+    },
+  ]
+
+  await withPlugin(
+    {
+      options: { aaApiKey: "test-key", showCostPerIndex: true },
+      fetch: apiFetch(records),
+      models: models(),
+    },
+    async (harness) => {
+      await waitFor(() => harness.storage.sets >= 1, "cache write")
+      harness.applyModelTransform()
+      assert.equal(
+        harness.models[0].name,
+        "Kit A · in $1 out $2 · cache read $0.1 write $0 · AA 50 · AA $0.25/task",
+      )
+      const result = await harness.invokeTableResult()
+      assert.deepEqual(result.columns, { tokenCost: true, intelligenceIndex: true, costPerIndex: true })
+      assert.equal(result.rows[0].aa, "50")
+      assert.equal(result.rows[0].costPerIndex, "0.25")
+      assert.match(result.text, /COST\/TASK \$/)
+      assert.match(result.footnote, /Cost\/task: AA weighted average USD/)
+    },
+  )
+
+  await withPlugin(
+    {
+      options: {
+        aaApiKey: "test-key",
+        showIntelligenceIndex: false,
+        showCostPerIndex: true,
+      },
+      fetch: apiFetch(records),
+      models: models(),
+    },
+    async (harness) => {
+      await waitFor(() => harness.storage.sets >= 1, "cache write")
+      harness.applyModelTransform()
+      assert.equal(
+        harness.models[0].name,
+        "Kit A · in $1 out $2 · cache read $0.1 write $0 · AA $0.25/task",
+      )
+      const result = await harness.invokeTableResult()
+      assert.deepEqual(result.columns, { tokenCost: true, intelligenceIndex: false, costPerIndex: true })
+      assert.equal(result.rows[0].costPerIndex, "0.25")
+      assert.doesNotMatch(result.text.split("\n")[4], /\bAA\b/)
+    },
+  )
+
+  await withPlugin(
+    {
+      options: {
+        aaApiKey: "test-key",
+        showTokenCost: false,
+        showIntelligenceIndex: false,
+        showCostPerIndex: true,
+      },
+      fetch: apiFetch(records),
+      models: models(),
+    },
+    async (harness) => {
+      await waitFor(() => harness.storage.sets >= 1, "cache write")
+      harness.applyModelTransform()
+      assert.equal(harness.models[0].name, "Kit A · AA $0.25/task")
+      harness.applyModelTransform()
+      assert.equal(harness.models[0].name, "Kit A · AA $0.25/task")
+      const result = await harness.invokeTableResult()
+      assert.deepEqual(result.columns, {
+        tokenCost: false,
+        intelligenceIndex: false,
+        costPerIndex: true,
+      })
+      assert.doesNotMatch(result.text.split("\n")[4], /IN \$|OUT \$|CACHE/)
+    },
+  )
+
+  await withPlugin(
+    {
+      options: {
+        aaApiKey: "test-key",
+        showIntelligenceIndex: false,
+        showCostPerIndex: false,
+      },
+      fetch: apiFetch(records),
+      models: models(),
+    },
+    async (harness) => {
+      await waitFor(() => harness.storage.sets >= 1, "cache write")
+      harness.applyModelTransform()
+      assert.equal(harness.models[0].name, "Kit A · in $1 out $2 · cache read $0.1 write $0")
+      const result = await harness.invokeTableResult()
+      assert.deepEqual(result.columns, { tokenCost: true, intelligenceIndex: false, costPerIndex: false })
+      assert.match(result.text, /^MODEL\s+PROVIDER\s+TIER\s+IN \$\s+OUT \$\s+CACHE R\/W \$$/m)
+    },
+  )
 })
 
 test("running the model transform twice does not duplicate the suffix", async () => {
@@ -549,6 +664,9 @@ test("invalid options are logged once with safe fallbacks", async () => {
       options: {
         decorateNames: "yes",
         costFormat: "fancy",
+        showTokenCost: "yes",
+        showIntelligenceIndex: "yes",
+        showCostPerIndex: "yes",
         aaApiKey: 42,
         refreshHours: "abc",
       },
@@ -560,7 +678,15 @@ test("invalid options are logged once with safe fallbacks", async () => {
 
       const optionWarnings = harness.logs.warn.filter((line) => line.includes("invalid options"))
       assert.equal(optionWarnings.length, 1)
-      for (const option of ["decorateNames", "costFormat", "aaApiKey", "refreshHours"]) {
+      for (const option of [
+        "decorateNames",
+        "costFormat",
+        "showTokenCost",
+        "showIntelligenceIndex",
+        "showCostPerIndex",
+        "aaApiKey",
+        "refreshHours",
+      ]) {
         assert.match(optionWarnings[0], new RegExp(option))
       }
     },

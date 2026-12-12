@@ -18,6 +18,7 @@ const rows: PricingRow[] = [
     output: "20",
     cache: "1/2",
     aa: "30",
+    costPerIndex: "1.5",
   },
   // Alpha's second context tier must follow Alpha in every sort.
   {
@@ -28,6 +29,7 @@ const rows: PricingRow[] = [
     output: "30",
     cache: "2/3",
     aa: "",
+    costPerIndex: "",
   },
   {
     model: "Beta",
@@ -37,6 +39,7 @@ const rows: PricingRow[] = [
     output: "5",
     cache: "0.5/1",
     aa: "40",
+    costPerIndex: "0.25",
   },
   {
     model: "Gamma",
@@ -46,6 +49,7 @@ const rows: PricingRow[] = [
     output: "7",
     cache: "—",
     aa: "n/a",
+    costPerIndex: "n/a",
   },
 ]
 
@@ -158,4 +162,47 @@ test("active headers keep their indicator at narrow widths", () => {
     assert.equal(layout.header, layout.columns.map((column) => column.header).join(""))
     assert.equal(layout.separator.length, layout.header.length)
   }
+})
+
+test("optional columns follow the pricing config", () => {
+  const defaults = formatRows(rows, 96)
+  assert.ok(defaults.columns.some((column) => column.key === "aa"))
+  assert.ok(!defaults.columns.some((column) => column.key === "costPerIndex"))
+
+  const costOnly = formatRows(rows, 96, undefined, {
+    tokenCost: true,
+    intelligenceIndex: false,
+    costPerIndex: true,
+  })
+  assert.ok(!costOnly.columns.some((column) => column.key === "aa"))
+  const cost = costOnly.columns.find((column) => column.key === "costPerIndex")
+  assert.equal(cost?.label, "COST/TASK $")
+  assert.equal(costOnly.header, costOnly.columns.map((column) => column.header).join(""))
+
+  const neither = formatRows(rows, 96, undefined, {
+    tokenCost: true,
+    intelligenceIndex: false,
+    costPerIndex: false,
+  })
+  assert.deepEqual(
+    neither.columns.map((column) => column.key),
+    ["model", "provider", "tier", "input", "output", "cache"],
+  )
+
+  const aaOnly = formatRows(rows, 96, undefined, {
+    tokenCost: false,
+    intelligenceIndex: false,
+    costPerIndex: true,
+  })
+  assert.deepEqual(
+    aaOnly.columns.map((column) => column.key),
+    ["model", "provider", "tier", "costPerIndex"],
+  )
+})
+
+test("cost per index sorts numerically and keeps groups together", () => {
+  const ascending = sortRows(rows, "costPerIndex", "asc")
+  assert.deepEqual(models(ascending), ["Beta", "Alpha", "", "Gamma"])
+  const descending = sortRows(rows, "costPerIndex", "desc")
+  assert.deepEqual(models(descending), ["Alpha", "", "Beta", "Gamma"])
 })

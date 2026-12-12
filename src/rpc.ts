@@ -11,6 +11,7 @@ export interface PricingRow {
   readonly output: string
   readonly cache: string
   readonly aa: string
+  readonly costPerIndex: string
 }
 
 export const ModelPricing = Rpc.define({
@@ -30,6 +31,16 @@ export const ModelPricing = Rpc.define({
           title: { type: "string" },
           meta: { type: "string" },
           footnote: { type: "string" },
+          columns: {
+            type: "object",
+            properties: {
+              tokenCost: { type: "boolean" },
+              intelligenceIndex: { type: "boolean" },
+              costPerIndex: { type: "boolean" },
+            },
+            required: ["tokenCost", "intelligenceIndex", "costPerIndex"],
+            additionalProperties: false,
+          },
           rows: {
             type: "array",
             items: {
@@ -42,13 +53,23 @@ export const ModelPricing = Rpc.define({
                 output: { type: "string" },
                 cache: { type: "string" },
                 aa: { type: "string" },
+                costPerIndex: { type: "string" },
               },
-              required: ["model", "provider", "tier", "input", "output", "cache", "aa"],
+              required: [
+                "model",
+                "provider",
+                "tier",
+                "input",
+                "output",
+                "cache",
+                "aa",
+                "costPerIndex",
+              ],
               additionalProperties: false,
             },
           },
         },
-        required: ["text", "title", "meta", "footnote", "rows"],
+        required: ["text", "title", "meta", "footnote", "columns", "rows"],
         additionalProperties: false,
       },
     },
@@ -61,5 +82,10 @@ export interface PricingTable {
   readonly title: string
   readonly meta: string
   readonly footnote: string
+  readonly columns: {
+    readonly tokenCost: boolean
+    readonly intelligenceIndex: boolean
+    readonly costPerIndex: boolean
+  }
   readonly rows: readonly PricingRow[]
 }

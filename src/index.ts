@@ -31,6 +31,10 @@
  * Options (opencode.jsonc `plugins` entry):
  *   - decorateNames: boolean   attach the line to model names (default true)
  *   - costFormat: "detailed" | "compact"   cost line format (default detailed)
+ *   - showTokenCost: boolean   show input/output/cache prices (default true)
+ *   - showIntelligenceIndex: boolean   show the AA score (default true)
+ *   - showCostPerIndex: boolean   show AA's cost per Intelligence Index task
+ *                              (default false; live data only)
  *   - aaApiKey: string         Artificial Analysis Data API key (optional;
  *                              falls back to ARTIFICIALANALYSIS_API_KEY)
  *   - refreshHours: number     score cache TTL / refresh interval in hours
@@ -39,11 +43,14 @@
 
 import { Plugin } from "@opencode/plugin"
 import { fetchAAScores, lookupScore, snapshotScores, type AAFetched } from "./aa.ts"
-import { pricingSegment, type CostFormat } from "./pricing.ts"
+import { pricingSegment, taskCost, type CostFormat } from "./pricing.ts"
 import { ModelPricing } from "./rpc.ts"
-import { pricingData, renderTable, type TableModel } from "./table.ts"
+import { pricingData, renderTable, type PricingColumns, type TableModel } from "./table.ts"
 
-const CACHE_KEY = "aa-scores/v4"
+// v5 adds `costPerTask` to the per-model entry. Bumping the key discards a
+// pre-cost cache so the first render after upgrading can fetch live costs
+// immediately instead of serving cost-less data for up to refreshHours.
+const CACHE_KEY = "aa-scores/v5"
 const DEFAULT_REFRESH_HOURS = 12
 const MIN_REFRESH_HOURS = 1
 /** 596 h stays below the 2^31-1 ms setTimeout/setInterval ceiling. */
@@ -54,6 +61,9 @@ const MAX_CACHE_AGE_MS = 30 * 24 * 60 * 60_000
 interface ResolvedOptions {
   decorateNames: boolean
   costFormat: CostFormat
+  showTokenCost: boolean
+  showIntelligenceIndex: boolean
+  showCostPerIndex: boolean
   aaApiKey?: string
   refreshMs: number
 }
@@ -104,6 +114,39 @@ function resolveOptions(raw: unknown): ResolvedOptions {
     }
   }
 
+  let showTokenCost = true
+  if (options.showTokenCost !== undefined) {
+    if (typeof options.showTokenCost === "boolean") {
+      showTokenCost = options.showTokenCost
+    } else {
+      problems.push(
+        `showTokenCost must be a boolean (got ${describeValue(options.showTokenCost)}); using true`,
+      )
+    }
+  }
+
+  let showIntelligenceIndex = true
+  if (options.showIntelligenceIndex !== undefined) {
+    if (typeof options.showIntelligenceIndex === "boolean") {
+      showIntelligenceIndex = options.showIntelligenceIndex
+    } else {
+      problems.push(
+        `showIntelligenceIndex must be a boolean (got ${describeValue(options.showIntelligenceIndex)}); using true`,
+      )
+    }
+  }
+
+  let showCostPerIndex = false
+  if (options.showCostPerIndex !== undefined) {
+    if (typeof options.showCostPerIndex === "boolean") {
+      showCostPerIndex = options.showCostPerIndex
+    } else {
+      problems.push(
+        `showCostPerIndex must be a boolean (got ${describeValue(options.showCostPerIndex)}); using false`,
+      )
+    }
+  }
+
   let aaApiKey: string | undefined
   if (options.aaApiKey !== undefined) {
     if (typeof options.aaApiKey === "string") aaApiKey = options.aaApiKey || undefined
@@ -138,6 +181,9 @@ function resolveOptions(raw: unknown): ResolvedOptions {
   return {
     decorateNames,
     costFormat,
+    showTokenCost,
+    showIntelligenceIndex,
+    showCostPerIndex,
     aaApiKey,
     refreshMs: Math.round(hours * 3_600_000),
   }
@@ -155,6 +201,15 @@ function isScoreEntry(value: unknown): boolean {
   }
   if (typeof entry.name !== "string") return false
   if (entry.note !== undefined && typeof entry.note !== "string") return false
+  if (
+    entry.costPerTask !== undefined &&
+    entry.costPerTask !== null &&
+    (typeof entry.costPerTask !== "number" ||
+      !Number.isFinite(entry.costPerTask) ||
+      entry.costPerTask < 0)
+  ) {
+    return false
+  }
   return true
 }
 
@@ -190,7 +245,7 @@ function dataSignature(value: AAFetched): string {
     .sort()
     .map((key) => {
       const entry = value.scores[key]
-      return [key, entry.score, entry.name, entry.note ?? ""]
+      return [key, entry.score, entry.name, entry.costPerTask ?? null, entry.note ?? ""]
     })
   return JSON.stringify([value.version, value.source, entries])
 }
@@ -208,6 +263,7 @@ function cachePayload(value: AAFetched): JsonValue {
   const scores: Record<string, JsonValue> = {}
   for (const [key, entry] of Object.entries(value.scores)) {
     const score: Record<string, JsonValue> = { score: entry.score, name: entry.name }
+    if (entry.costPerTask !== undefined) score.costPerTask = entry.costPerTask
     if (entry.note !== undefined) score.note = entry.note
     scores[key] = score
   }
@@ -219,14 +275,27 @@ function cachePayload(value: AAFetched): JsonValue {
   }
 }
 
+function isAADecoration(tail: string): boolean {
+  if (tail === "") return true
+  if (!tail.startsWith(" · ")) return false
+  return tail
+    .slice(3)
+    .split(" · ")
+    .every((segment) => segment.startsWith("AA "))
+}
+
 /** Remove our own decoration if a transform is replayed against a stale name. */
 function undecoratedName(name: string, price: string): string {
-  const suffix = ` · ${price} · AA `
-  const index = name.lastIndexOf(suffix)
-  if (index < 0) return name
-  const tail = name.slice(index + suffix.length)
-  if (tail !== "n/a" && !/^-?\d+(?:\.\d+)?$/.test(tail)) return name
-  return name.slice(0, index)
+  // The input/output/cache segment may be hidden, so try both shapes.
+  const marker = ` · ${price}`
+  const priceIndex = name.lastIndexOf(marker)
+  if (priceIndex >= 0) {
+    const tail = name.slice(priceIndex + marker.length)
+    if (isAADecoration(tail)) return name.slice(0, priceIndex)
+  }
+  const aaIndex = name.lastIndexOf(" · AA ")
+  if (aaIndex >= 0 && isAADecoration(name.slice(aaIndex))) return name.slice(0, aaIndex)
+  return name
 }
 
 export default Plugin.define({
@@ -346,9 +415,21 @@ export default Plugin.define({
                 baseNames.set(key, base)
               }
               const score = lookupScore(aa.scores, model.id, base)
-              const aaSegment =
-                score?.score != null ? `AA ${Math.round(score.score * 10) / 10}` : "AA n/a"
-              const decorated = `${base} · ${price} · ${aaSegment}`
+              const segments: string[] = []
+              if (options.showTokenCost) segments.push(price)
+              if (options.showIntelligenceIndex) {
+                segments.push(
+                  score?.score != null ? `AA ${Math.round(score.score * 10) / 10}` : "AA n/a",
+                )
+              }
+              if (options.showCostPerIndex) {
+                segments.push(
+                  score?.costPerTask != null
+                    ? `AA ${taskCost(score.costPerTask)}/task`
+                    : "AA cost n/a",
+                )
+              }
+              const decorated = segments.length > 0 ? `${base} · ${segments.join(" · ")}` : base
               if (model.name !== decorated) {
                 try {
                   editor.update(model.providerID, model.id, (draft) => {
@@ -384,7 +465,12 @@ export default Plugin.define({
         } catch (error) {
           console.warn("[model-price-intel] could not list models for the pricing table:", error)
         }
-        const data = pricingData(models, aa, baseNames, options.decorateNames)
+        const columns: PricingColumns = {
+          tokenCost: options.showTokenCost,
+          intelligenceIndex: options.showIntelligenceIndex,
+          costPerIndex: options.showCostPerIndex,
+        }
+        const data = pricingData(models, aa, baseNames, options.decorateNames, columns)
         return { ...data, text: renderTable(data) }
       },
     })

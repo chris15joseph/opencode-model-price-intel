@@ -43,7 +43,7 @@ function PricingDialog(props: {
     <box flexDirection="column" paddingLeft={3} paddingRight={3} paddingBottom={1} gap={1}>
       <box flexDirection="row" justifyContent="space-between">
         <text attributes={TextAttributes.BOLD} fg={theme.text.base}>
-          Model pricing &amp; AA Intelligence Index
+          Model overview
         </text>
         <text fg={theme.text.muted} onMouseUp={props.onClose}>
           esc
@@ -59,7 +59,7 @@ function PricingDialog(props: {
             const rows = state
               ? sortRows(table().rows, state.key, state.direction)
               : table().rows
-            return formatRows(rows, width(), state)
+            return formatRows(rows, width(), state, table().columns)
           })
           return (
             <>

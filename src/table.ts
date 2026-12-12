@@ -5,7 +5,7 @@
  */
 
 import { lookupScore, type AAFetched } from "./aa.ts"
-import { formatCost, type CostTier } from "./pricing.ts"
+import { formatCost, taskCost, type CostTier } from "./pricing.ts"
 import type { PricingRow } from "./rpc.ts"
 
 export interface TableModel {
@@ -16,12 +16,27 @@ export interface TableModel {
   readonly cost: readonly CostTier[] | undefined
 }
 
+/** Which optional Artificial Analysis columns/segments are visible. */
+export interface PricingColumns {
+  readonly tokenCost: boolean
+  readonly intelligenceIndex: boolean
+  readonly costPerIndex: boolean
+}
+
+/** Existing behavior: token prices and Intelligence Index on, cost per index off. */
+export const DEFAULT_PRICING_COLUMNS: PricingColumns = Object.freeze({
+  tokenCost: true,
+  intelligenceIndex: true,
+  costPerIndex: false,
+})
+
 /** Everything the TUI needs to draw the table, minus the pre-rendered text. */
 export interface PricingDataset {
   readonly title: string
   readonly meta: string
   readonly footnote: string
   readonly rows: readonly PricingRow[]
+  readonly columns: PricingColumns
 }
 
 export type SortDirection = "asc" | "desc"
@@ -60,9 +75,8 @@ export interface PricingTableLayout {
 /** Fallback width used by the RPC `text` field and `dialog.alert`. */
 export const DEFAULT_TABLE_WIDTH = 108
 
-const TITLE = "Model pricing & Artificial Analysis Intelligence Index"
-const FOOTNOTE =
-  "AA: * bundled snapshot; ~ other match note (variant or entry name). Attribution: https://artificialanalysis.ai/"
+const TITLE = "Model overview"
+const ATTRIBUTION = "Attribution: https://artificialanalysis.ai/"
 const COLUMN_GAP = "  "
 
 interface Column {
@@ -81,7 +95,18 @@ const COLUMNS: readonly Column[] = [
   { key: "output", header: "OUT $", align: "right", min: 3, max: 12 },
   { key: "cache", header: "CACHE R/W $", align: "right", min: 7, max: 18 },
   { key: "aa", header: "AA", align: "right", min: 2, max: 6 },
+  { key: "costPerIndex", header: "COST/TASK $", align: "right", min: 5, max: 12 },
 ]
+
+function visibleColumns(columns: PricingColumns): readonly Column[] {
+  const tokenColumns = new Set<keyof PricingRow>(["input", "output", "cache"])
+  return COLUMNS.filter(
+    (column) =>
+      (!tokenColumns.has(column.key) || columns.tokenCost) &&
+      (column.key !== "aa" || columns.intelligenceIndex) &&
+      (column.key !== "costPerIndex" || columns.costPerIndex),
+  )
+}
 
 function modelKey(model: TableModel): string {
   return `${model.providerID}/${model.modelID || model.id}`
@@ -107,6 +132,12 @@ function aaCell(score: ReturnType<typeof lookupScore>): string {
   return `${value}${score.note.includes("[snapshot]") ? "*" : "~"}`
 }
 
+/** AA's own USD cost per Intelligence Index task, without the currency sign. */
+function costPerIndexCell(score: ReturnType<typeof lookupScore>): string {
+  if (score?.costPerTask == null) return "n/a"
+  return price(taskCost(score.costPerTask))
+}
+
 /**
  * Build the grouped table rows. The model and provider are written once per
  * model; extra context tiers continue underneath with those columns blank.
@@ -116,6 +147,7 @@ export function pricingData(
   aa: AAFetched,
   baseNames: ReadonlyMap<string, string>,
   decorateNames: boolean,
+  columns: PricingColumns = DEFAULT_PRICING_COLUMNS,
 ): PricingDataset {
   const rows: PricingRow[] = []
 
@@ -124,6 +156,7 @@ export function pricingData(
     const baseName = decorateNames ? (baseNames.get(key) ?? model.name) : model.name
     const score = lookupScore(aa.scores, model.id, baseName)
     const aaValue = aaCell(score)
+    const costValue = costPerIndexCell(score)
 
     let tiers: ReturnType<typeof formatCost> = []
     try {
@@ -141,6 +174,7 @@ export function pricingData(
         output: "—",
         cache: "—",
         aa: aaValue,
+        costPerIndex: costValue,
       })
       continue
     }
@@ -155,15 +189,40 @@ export function pricingData(
         output: tier.free ? "—" : price(tier.output),
         cache: tier.free ? "—" : `${price(tier.cacheRead)}/${price(tier.cacheWrite)}`,
         aa: first ? aaValue : "",
+        costPerIndex: first ? costValue : "",
       })
     })
   }
 
+  const aaVisible = columns.intelligenceIndex || columns.costPerIndex
+  const meta: string[] = []
+  if (columns.tokenCost) {
+    meta.push("Prices per 1M tokens (USD) from the live OpenCode model registry.")
+  }
+  if (columns.intelligenceIndex) {
+    meta.push(`Artificial Analysis Intelligence Index v${aa.version}.`)
+  }
+  if (columns.costPerIndex) {
+    meta.push("Cost/task: AA weighted average USD per Intelligence Index task.")
+  }
+  if (aaVisible) meta.push(`Source: ${aa.source}, fetched ${aa.fetchedAt.slice(0, 10)}.`)
+  if (meta.length === 0) meta.push("Live OpenCode model registry.")
+
+  const footnote: string[] = []
+  if (columns.intelligenceIndex) {
+    footnote.push("AA: * bundled snapshot; ~ other match note (variant or entry name).")
+  }
+  if (columns.costPerIndex) {
+    footnote.push("Cost/task: AA weighted average USD per Intelligence Index task.")
+  }
+  if (aaVisible) footnote.push(ATTRIBUTION)
+
   return {
     title: TITLE,
-    meta: `Prices per 1M tokens (USD) from the live OpenCode model registry.\nScores: Artificial Analysis Intelligence Index v${aa.version}.\nSource: ${aa.source}, fetched ${aa.fetchedAt.slice(0, 10)}.`,
-    footnote: FOOTNOTE,
+    meta: meta.join("\n"),
+    footnote: footnote.join("\n"),
     rows,
+    columns,
   }
 }
 
@@ -309,12 +368,13 @@ function headerLabel(column: Column, sort: SortState | undefined): string {
 }
 
 function columnWidths(
+  columns: readonly Column[],
   rows: readonly PricingRow[],
   width: number,
   sort: SortState | undefined,
 ): Record<keyof PricingRow, number> {
   const natural = {} as Record<keyof PricingRow, number>
-  for (const column of COLUMNS) {
+  for (const column of columns) {
     let widest = headerLabel(column, sort).length
     for (const row of rows) widest = Math.max(widest, row[column.key].length)
     natural[column.key] = clamp(widest, column.min, column.max)
@@ -323,8 +383,8 @@ function columnWidths(
   // Give the leftover space to the model column so the table spans the dialog
   // instead of leaving a ragged right edge. When space is tight, truncating the
   // model name is preferable to overlapping the numeric columns.
-  const gaps = COLUMN_GAP.length * (COLUMNS.length - 1)
-  const fixed = COLUMNS.reduce(
+  const gaps = COLUMN_GAP.length * (columns.length - 1)
+  const fixed = columns.reduce(
     (total, column) => total + (column.key === "model" ? 0 : natural[column.key]),
     gaps,
   )
@@ -339,19 +399,21 @@ export function formatRows(
   rows: readonly PricingRow[],
   width: number = DEFAULT_TABLE_WIDTH,
   sort?: SortState,
+  columns: PricingColumns = DEFAULT_PRICING_COLUMNS,
 ): PricingTableLayout {
   const safeWidth = Math.max(24, Math.floor(width))
-  const widths = columnWidths(rows, safeWidth, sort)
+  const shown = visibleColumns(columns)
+  const widths = columnWidths(shown, rows, safeWidth, sort)
   const line = (cells: Readonly<Record<keyof PricingRow, string>>, trim: boolean): string => {
-    const rendered = COLUMNS.map((column) =>
+    const rendered = shown.map((column) =>
       fit(cells[column.key], widths[column.key], column.align),
     ).join(COLUMN_GAP)
     return trim ? rendered.trimEnd() : rendered
   }
 
-  const columns = COLUMNS.map((column, index): PricingTableColumn => {
+  const layoutColumns = shown.map((column, index): PricingTableColumn => {
     const label = headerLabel(column, sort)
-    const gap = index === COLUMNS.length - 1 ? "" : COLUMN_GAP
+    const gap = index === shown.length - 1 ? "" : COLUMN_GAP
     return {
       key: column.key,
       label: oneLine(label),
@@ -361,13 +423,13 @@ export function formatRows(
       direction: sort?.key === column.key ? sort.direction : undefined,
     }
   })
-  const header = columns.map((column) => column.header).join("")
+  const header = layoutColumns.map((column) => column.header).join("")
 
   return {
     header,
     separator: "─".repeat(header.length),
     lines: rows.map((row) => line(row, true)),
-    columns,
+    columns: layoutColumns,
   }
 }
 
@@ -376,7 +438,7 @@ export function renderTable(
   data: PricingDataset,
   width: number = DEFAULT_TABLE_WIDTH,
 ): string {
-  const layout = formatRows(data.rows, width)
+  const layout = formatRows(data.rows, width, undefined, data.columns)
   return [
     data.title,
     "",
@@ -399,6 +461,7 @@ export function buildTable(
   aa: AAFetched,
   baseNames: ReadonlyMap<string, string>,
   decorateNames: boolean,
+  columns: PricingColumns = DEFAULT_PRICING_COLUMNS,
 ): string {
-  return renderTable(pricingData(models, aa, baseNames, decorateNames))
+  return renderTable(pricingData(models, aa, baseNames, decorateNames, columns))
 }
