@@ -51,6 +51,8 @@ export interface AARecord {
   slug: string
   name: string
   score: number | null
+  /** AA's weighted average USD cost per Intelligence Index task, when published. */
+  costPerTask?: number | null
   estimated: boolean
 }
 
@@ -283,6 +285,23 @@ function recordScore(record: Record<string, unknown>): number | null {
   return finiteNonNegative(evaluations?.artificial_analysis_intelligence_index)
 }
 
+/**
+ * AA publishes the same metric in two shapes: the leaderboard payload has a
+ * flat `intelligenceIndexCostPerTask`, while the Free Data API nests it under
+ * `artificial_analysis_intelligence_index_cost.cost_per_task.total_cost`.
+ */
+function recordCostPerTask(record: Record<string, unknown>): number | null {
+  const indexCost = isObject(record.artificial_analysis_intelligence_index_cost)
+    ? record.artificial_analysis_intelligence_index_cost
+    : undefined
+  const perTask = isObject(indexCost?.cost_per_task) ? indexCost.cost_per_task : undefined
+  return (
+    finiteNonNegative(perTask?.total_cost) ??
+    finiteNonNegative(record.intelligenceIndexCostPerTask) ??
+    null
+  )
+}
+
 function preferRecord(existing: AARecord | undefined, candidate: AARecord): boolean {
   if (!existing) return true
   if (existing.score === null && candidate.score !== null) return true
@@ -291,6 +310,7 @@ function preferRecord(existing: AARecord | undefined, candidate: AARecord): bool
     if (priority > 0) return true
     if (priority < 0) return false
   }
+  if (existing.costPerTask == null && candidate.costPerTask != null) return true
   if (existing.estimated && !candidate.estimated && candidate.score !== null) return true
   return false
 }
@@ -339,6 +359,7 @@ export function parseAARecords(payload: string): AARecord[] {
       slug: slug || name,
       name: name || slug,
       score: recordScore(parsed),
+      costPerTask: recordCostPerTask(parsed),
       estimated: parsed.intelligenceIndexIsEstimated === true,
     }
     const key = slug || name
@@ -440,6 +461,7 @@ export function indexRecords(records: readonly AARecord[]): Record<string, AASco
       out[key] = {
         score: best.score,
         name: best.name,
+        costPerTask: best.costPerTask ?? null,
         note: label && label !== "max" ? `AA variant: (${label})` : undefined,
       }
       continue
@@ -450,12 +472,14 @@ export function indexRecords(records: readonly AARecord[]): Record<string, AASco
       out[key] = {
         score: null,
         name: best.name,
+        costPerTask: best.costPerTask ?? null,
         note: `Not scored at (${label ?? "plain"}); lower-effort (${lowerLabel}) score ${roundScore(lower.score!)} not used`,
       }
     } else {
       out[key] = {
         score: null,
         name: best.name,
+        costPerTask: best.costPerTask ?? null,
         note: label && label !== "max" ? `AA variant: (${label})` : undefined,
       }
     }
@@ -817,6 +841,7 @@ export async function fetchFromAPI(
         slug: slug || name,
         name: name || slug,
         score: apiScore(raw),
+        costPerTask: recordCostPerTask(raw),
         estimated: false,
       }
       const key = record.slug

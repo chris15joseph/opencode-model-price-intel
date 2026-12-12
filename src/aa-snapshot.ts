@@ -14,6 +14,8 @@ export interface AAScore {
   score: number | null
   /** Name of the exact AA entry matched (includes effort variant). */
   name: string
+  /** AA's weighted average USD cost per Intelligence Index task, when published. */
+  costPerTask?: number | null
   /** Caveats, e.g. effort variant or historical scores. */
   note?: string
 }

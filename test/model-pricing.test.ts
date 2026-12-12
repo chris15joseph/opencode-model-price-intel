@@ -37,7 +37,7 @@ import {
   AA_SNAPSHOT_VERSION,
   type AAScore,
 } from "../src/aa-snapshot.ts"
-import { usd, formatCost, pricingSegment, type CostTier } from "../src/pricing.ts"
+import { usd, formatCost, pricingSegment, taskCost, type CostTier } from "../src/pricing.ts"
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "fixtures")
 const payload = readFileSync(join(fixtures, "aa-payload.txt"), "utf8")
@@ -99,6 +99,16 @@ test("usd preserves published precision and rejects invalid prices", () => {
   assert.equal(usd(Number.POSITIVE_INFINITY), "?")
   assert.equal(usd(1e21).includes("e"), false)
   assert.equal(usd(1e21), "$1000000000000000000000")
+})
+
+test("taskCost rounds AA cost-per-task values for display", () => {
+  assert.equal(taskCost(1.7372760684669335), "$1.74")
+  assert.equal(taskCost(0.7806560352024481), "$0.781")
+  assert.equal(taskCost(27.54), "$27.5")
+  assert.equal(taskCost(0.0004), "<$0.001")
+  assert.equal(taskCost(0), "$0")
+  assert.equal(taskCost(-1), "?")
+  assert.equal(taskCost(Number.NaN), "?")
 })
 
 const gpt54Tiers: CostTier[] = [
@@ -209,6 +219,41 @@ test("parseAARecords extracts real Artificial Analysis records", () => {
   assert.ok(Math.abs((byName.get("gpt6astra")?.score ?? 0) - 56.8538559596797) < 1e-6)
   assert.ok(Math.abs((byName.get("kimik31pro")?.score ?? 0) - 46.0026236744189) < 1e-6)
   assert.ok(Math.abs((byName.get("step5preview")?.score ?? 0) - 28.5283090216016) < 1e-6)
+})
+
+test("parseAARecords captures AA cost per Intelligence Index task", () => {
+  const records = parseAARecords(
+    [
+      JSON.stringify({
+        id: "1",
+        slug: "flat-cost",
+        name: "Flat Cost",
+        intelligenceIndex: 50,
+        intelligenceIndexCostPerTask: 0.25,
+      }),
+      JSON.stringify({
+        id: "2",
+        slug: "nested-cost",
+        name: "Nested Cost",
+        intelligenceIndex: 40,
+        artificial_analysis_intelligence_index_cost: {
+          total_cost: 100,
+          cost_per_task: { total_cost: "1.5" },
+        },
+      }),
+      JSON.stringify({
+        id: "3",
+        slug: "bad-cost",
+        name: "Bad Cost",
+        intelligenceIndex: 30,
+        intelligenceIndexCostPerTask: -1,
+      }),
+    ].join("\n"),
+  )
+  const bySlug = new Map(records.map((r) => [r.slug, r]))
+  assert.equal(bySlug.get("flat-cost")?.costPerTask, 0.25)
+  assert.equal(bySlug.get("nested-cost")?.costPerTask, 1.5)
+  assert.equal(bySlug.get("bad-cost")?.costPerTask, null)
 })
 
 test("parseAARecords is JSON-aware: escaped quotes, reordered fields, long records", () => {
@@ -345,13 +390,14 @@ test("variantPriority prefers Max > Xhigh > High > Medium > Low > plain/date", (
 
 test("indexRecords keeps the best variant deterministically", () => {
   const records: AARecord[] = [
-    { slug: "claude-opus-5-5", name: "Claude Opus 5.5 (Xhigh, Default Fallback)", score: 57.1, estimated: false },
-    { slug: "claude-opus-5-5", name: "Claude Opus 5.5 (Max, Default Fallback)", score: 58.4, estimated: false },
+    { slug: "claude-opus-5-5", name: "Claude Opus 5.5 (Xhigh, Default Fallback)", score: 57.1, costPerTask: 2.5, estimated: false },
+    { slug: "claude-opus-5-5", name: "Claude Opus 5.5 (Max, Default Fallback)", score: 58.4, costPerTask: 3, estimated: false },
     { slug: "kimi-k3", name: "Kimi K3 (Low)", score: 17.4, estimated: false },
     { slug: "unscored", name: "Unscored Model (Max)", score: null, estimated: false },
   ]
   const index = indexRecords(records)
   assert.equal(index["claudeopus55"].score, 58.4)
+  assert.equal(index["claudeopus55"].costPerTask, 3)
   assert.equal(index["kimik3"].score, 17.4)
   assert.match(index["kimik3"].note ?? "", /low/)
   assert.equal(index["unscoredmodel"].score, null)

@@ -73,6 +73,21 @@ export function usd(value: number): string {
   return `$${text}`
 }
 
+/**
+ * Format an AA "cost per Intelligence Index task" value (USD). AA publishes
+ * full floats, so this rounds to a readable precision: 1.737276 -> "$1.74",
+ * 0.780656 -> "$0.781", 27.54 -> "$27.5".
+ */
+export function taskCost(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return "?"
+  if (value === 0) return "$0"
+  if (value < 0.001) return "<$0.001"
+  const digits = value >= 100 ? 0 : value >= 10 ? 1 : value >= 1 ? 2 : 3
+  let text = value.toFixed(digits)
+  if (text.includes(".")) text = text.replace(/0+$/, "").replace(/\.$/, "")
+  return `$${text}`
+}
+
 function contextBound(size: number): string {
   if (Number.isFinite(size) && size >= 1_000 && size % 1_000 === 0) {
     return `${size / 1_000}K`
